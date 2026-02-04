@@ -1,0 +1,150 @@
+// Tabular Editor 3 Script: Batch Partition Refresh
+// Refreshes partitions in configurable batches to avoid memory issues
+// Usage: Set the batch number below and run (F5). Run multiple times for each batch.
+
+// ============================================================
+// CONFIGURATION - Change these settings
+// ============================================================
+
+var tableName = "factNoonReport";
+
+// Which batch to run? (1, 2, 3, 4, or 5)
+// Run this script multiple times, changing the batch number each time
+int batchToRun = 1;
+
+// Batch definitions - customize as needed
+var batches = new Dictionary<int, string[]>
+{
+    // Batch 1: Historical (oldest, smallest data)
+    { 1, new[] { "1996", "1997", "1998", "1999", "2000", "2001", "2002", "2003", "2004", "2005" } },
+    
+    // Batch 2: Mid-historical
+    { 2, new[] { "2006", "2007", "2008", "2009", "2010", "2011", "2012", "2013", "2014", "2015" } },
+    
+    // Batch 3: Recent historical
+    { 3, new[] { "2016", "2017", "2018", "2019", "2020" } },
+    
+    // Batch 4: Recent years (larger data)
+    { 4, new[] { "2021", "2022", "2023" } },
+    
+    // Batch 5: Current years (most important)
+    { 5, new[] { "2024", "2025", "2026" } }
+};
+
+// ============================================================
+// SCRIPT LOGIC - Don't modify below unless needed
+// ============================================================
+
+var table = Model.Tables[tableName];
+if (table == null)
+{
+    Error($"Table '{tableName}' not found!");
+    return;
+}
+
+if (!batches.ContainsKey(batchToRun))
+{
+    Error($"Invalid batch number: {batchToRun}. Valid batches: 1-{batches.Count}");
+    return;
+}
+
+var partitionsToRefresh = batches[batchToRun];
+
+Output("============================================================");
+Output($"BATCH {batchToRun} of {batches.Count}");
+Output($"Table: {tableName}");
+Output($"Partitions: {string.Join(", ", partitionsToRefresh)}");
+Output("============================================================");
+Output("");
+
+int successful = 0;
+int failed = 0;
+int skipped = 0;
+
+foreach (var partitionName in partitionsToRefresh)
+{
+    var partition = table.Partitions[partitionName];
+    
+    if (partition == null)
+    {
+        Output($"⚠ Skipped: {partitionName} (partition not found)");
+        skipped++;
+        continue;
+    }
+    
+    Output($"Refreshing: {partitionName}...");
+    
+    var tmsl = $@"{{
+        ""refresh"": {{
+            ""type"": ""dataOnly"",
+            ""objects"": [
+                {{
+                    ""database"": ""{Model.Database.Name}"",
+                    ""table"": ""{tableName}"",
+                    ""partition"": ""{partitionName}""
+                }}
+            ]
+        }}
+    }}";
+    
+    try
+    {
+        Model.Database.ExecuteCommand(tmsl);
+        Output($"✓ Completed: {partitionName}");
+        successful++;
+    }
+    catch (Exception ex)
+    {
+        Output($"✗ Failed: {partitionName} - {ex.Message}");
+        failed++;
+        
+        // Optionally stop on first error
+        // break;
+    }
+}
+
+// Summary
+Output("");
+Output("============================================================");
+Output($"BATCH {batchToRun} COMPLETE");
+Output($"  Successful: {successful}");
+Output($"  Failed: {failed}");
+Output($"  Skipped: {skipped}");
+Output("============================================================");
+
+// Recalculate relationships after data refresh
+Output("");
+Output("Running model recalculation (rebuilding relationships)...");
+
+var recalcTmsl = $@"{{
+    ""refresh"": {{
+        ""type"": ""calculate"",
+        ""objects"": [
+            {{
+                ""database"": ""{Model.Database.Name}""
+            }}
+        ]
+    }}
+}}";
+
+try
+{
+    Model.Database.ExecuteCommand(recalcTmsl);
+    Output("✓ Recalculation complete - relationships rebuilt!");
+}
+catch (Exception ex)
+{
+    Output($"✗ Recalculation failed: {ex.Message}");
+    Output("  Try running manually: Model menu → Refresh → Calculate");
+}
+
+if (batchToRun < batches.Count)
+{
+    Output("");
+    Output($"NEXT: Change 'batchToRun = {batchToRun + 1}' and run again (F5)");
+}
+else
+{
+    Output("");
+    Output("ALL BATCHES COMPLETE! All partitions have been refreshed.");
+}
